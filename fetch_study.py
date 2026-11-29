@@ -38,7 +38,7 @@ SETS = {
         url="https://github.com", size="about 200 MB (code files, licences and READMEs only)"),
     "cad_recode": dict(
         name="CAD-Recode v1.5 (20 train batches + val)", licence="CC-BY-NC-4.0 (non-commercial)",
-        url="https://huggingface.co/datasets/filapro/cad-recode-v1.5", size="about 0.1 GB"),
+        url="https://huggingface.co/datasets/filapro/cad-recode-v1.5", size="about 0.95 GB (197,000 small files, one git clone)"),
     "gencad_code": dict(
         name="GenCAD-Code", licence="none stated; DeepCAD/Onshape derived",
         url="https://huggingface.co/datasets/CADCODER/GenCAD-Code", size="about 725 MB"),
@@ -108,6 +108,70 @@ def git_sparse(repo: str, dest: Path) -> None:
     except (subprocess.SubprocessError, OSError) as e:
         shutil.rmtree(dest, ignore_errors=True)
         say(f"skipped {repo}: {e}")
+
+
+PACK_TAG = "v1.0.0"
+PACK_PARTS = ("code.tar.gz", "step.tar.gz", "automate.tar")
+PACK_URL = "https://github.com/kaizensx/form-library/releases/download/{tag}/{name}"
+
+
+def ensure_pack(L: Path) -> None:
+    """The index is rebuilt from the files on disk, so every redistributable part must be there first, or its rows
+    would be lost. Downloads only the parts that are missing, checks each SHA-256 before unpacking."""
+    have = {"code.tar.gz": (L / "raw" / "ship").is_dir() and any((L / "raw" / "ship").glob("*")),
+            "step.tar.gz": (L / "raw" / "ship" / "FreeCAD__FreeCAD-library").is_dir(),
+            "automate.tar": (L / "raw" / "ship" / "automate" / "assemblies.parquet").exists()}
+    missing = [n for n in PACK_PARTS if not have[n]]
+    if not missing:
+        return
+    import hashlib
+    dl = L / ".download"
+    sums = {}
+    for line in download(PACK_URL.format(tag=PACK_TAG, name="SHA256SUMS"), dl / "SHA256SUMS").read_text().splitlines():
+        h, _, n = line.strip().partition("  ")
+        sums[n.lstrip("*")] = h
+    for part in missing:
+        name = f"form-library-{PACK_TAG[1:]}-{part}"
+        say(f"Installing the missing pack part {name} (its rows would be lost from the index otherwise)...")
+        f = download(PACK_URL.format(tag=PACK_TAG, name=name), dl / name)
+        h = hashlib.sha256()
+        with open(f, "rb") as fh:
+            for b in iter(lambda: fh.read(1 << 20), b""):
+                h.update(b)
+        if sums.get(name) != h.hexdigest():
+            f.unlink(missing_ok=True)
+            raise SystemExit(f"{name}: SHA-256 does not match SHA256SUMS; nothing unpacked")
+        with tarfile.open(f) as tf:
+            root = L.resolve()
+            for m in tf.getmembers():                     # no absolute paths, no "..", no links out of the library
+                t = (root / m.name).resolve()
+                if not (m.isfile() or m.isdir()) or (t != root and root not in t.parents):
+                    raise SystemExit(f"{name}: unsafe member {m.name!r}; nothing more unpacked")
+            if hasattr(tarfile, "data_filter"):
+                tf.extractall(root, filter="data")
+            else:
+                tf.extractall(root)                       # noqa: S202 (members checked above)
+        f.unlink()
+    shutil.rmtree(dl, ignore_errors=True)
+
+
+def hf_git(repo: str, dest: Path, *paths: str) -> None:
+    """A dataset of many small files: one shallow sparse git clone (a few packs, about a minute)
+    instead of one HTTP request per file, which the host rate-limits to hours."""
+    if dest.exists() and any(dest.rglob("*.py")):
+        return
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
+    try:
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse",
+                        f"https://huggingface.co/datasets/{repo}", str(dest)], check=True, timeout=1800, env=env)
+        subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *paths], cwd=dest, check=True,
+                       timeout=1800, env=env)
+    except (subprocess.SubprocessError, OSError) as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise SystemExit(f"could not fetch {repo}: {e}")
+    shutil.rmtree(dest / ".git", ignore_errors=True)
 
 
 def venv_python(L: Path) -> Path:
@@ -203,8 +267,8 @@ def main(argv=None) -> int:
             if cls in ("copyleft", "study_only") and not BANNED.search(repo):
                 git_sparse(repo, R / "gh" / cls / repo.replace("/", "__", 1))
     if "cad_recode" in want:
-        hf("filapro/cad-recode-v1.5", R / "study_only" / "cad_recode", "README.md", "LICENSE*", "val/*",
-           *[f"train/batch_{i:02d}/*" for i in range(20)])
+        hf_git("filapro/cad-recode-v1.5", R / "study_only" / "cad_recode", "/README.md", "/LICENSE*", "/val/",
+               *[f"/train/batch_{i:02d}/" for i in range(20)])
     if "gencad_code" in want:
         hf("CADCODER/GenCAD-Code", R / "study_only" / "gencad_code", "README.md", "data/*")
     if "text2cadquery" in want:
@@ -240,6 +304,7 @@ def main(argv=None) -> int:
     if a.no_index:
         say("Downloaded. Index not rebuilt (--no-index).")
         return 0
+    ensure_pack(L)
     py = py or venv_python(L)
     say("Rebuilding the index with the study sets (several minutes)...")
     env = dict(os.environ, FORM_LIBRARY=str(L))
