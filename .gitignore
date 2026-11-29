@@ -1,0 +1,16 @@
+# model data never goes into git: it is published as release assets
+*.npy
+*.sqlite
+*.parquet
+*.safetensors
+*.tar
+*.tar.gz
+*.zip
+*.7z
+raw/
+models/
+curated/
+dist/
+pack/
+.venv/
+__pycache__/
