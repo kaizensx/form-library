@@ -111,6 +111,11 @@ python -I scripts/build_pack.py --pack pack --dist dist --version 1.0.0
 file's licence against the allow-list, fails if any text file names the excluded project, writes `manifest.json`,
 `NOTICE.md` and `SHA256SUMS`, and keeps every archive under 2 GB.
 
+## Support
+
+This library is part of [Form Studio](https://github.com/kaizensx/form-studio). You can support both through
+[GitHub Sponsors](https://github.com/sponsors/kaizensx).
+
 ## Licence
 
 The scripts and the index format are MIT licensed (see [LICENSE](LICENSE)). The data keeps the licence of its
