@@ -118,5 +118,5 @@ This library is part of [Form Studio](https://github.com/kaizensx/form-studio). 
 
 ## Licence
 
-The scripts and the index format are MIT licensed (see [LICENSE](LICENSE)). The data keeps the licence of its
+The scripts and the index format are licensed under AGPL-3.0-or-later (see [LICENSE](LICENSE)). The data keeps the licence of its
 source, listed per file in `manifest.json` and per source in [NOTICE.md](NOTICE.md).
