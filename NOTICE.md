@@ -2,7 +2,7 @@
 
 Form Studio library pack 1.0.0. This pack redistributes files from the sources below, each under its own licence.
 The licence text of each source is included in the pack next to its files (LICENSE, COPYING or README in the source folder).
-Our own code and the index format are MIT licensed (see LICENSE). Nothing from study-only, copyleft or unlicensed sources is included.
+Our own code and the index format are licensed under AGPL-3.0-or-later (see LICENSE). Nothing from study-only, copyleft or unlicensed sources is included.
 
 | Source | Licence | Rows | Attribution |
 |---|---|---|---|
