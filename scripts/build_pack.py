@@ -126,7 +126,7 @@ def main():
     lines = ['# NOTICE and attribution', '',
              f'Form Studio library pack {a.version}. This pack redistributes files from the sources below, each under its own licence.',
              'The licence text of each source is included in the pack next to its files (LICENSE, COPYING or README in the source folder).',
-             'Our own code and the index format are MIT licensed (see LICENSE). Nothing from study-only, copyleft or unlicensed sources is included.', '',
+             'Our own code and the index format are licensed under AGPL-3.0-or-later (see LICENSE). Nothing from study-only, copyleft or unlicensed sources is included.', '',
              '| Source | Licence | Rows | Attribution |', '|---|---|---|---|',
              f'| {MODEL[0]} (embedding model) | {MODEL[1]} | - | {MODEL[0]} by MinishLab ({MODEL[2]}) |']
     for top in sorted(src_of, key=lambda t: (t.startswith('raw/gh'), t.lower())):
@@ -160,7 +160,7 @@ def main():
             top = '/'.join(c['origin'].split('/')[:4] if c['origin'].split('/')[1] == 'gh' else c['origin'].split('/')[:3])
             s, lic, url, att = src_of[top]
             return s, lic, att
-        return 'form-library', 'MIT', 'Form Studio library (https://github.com/kaizensx/form-library), MIT; index metadata derived from the sources in NOTICE.md'
+        return 'form-library', 'AGPL-3.0-or-later', 'Form Studio library (https://github.com/kaizensx/form-library), AGPL-3.0-or-later; index metadata derived from the sources in NOTICE.md'
     files = []
     for root, _d, fs in os.walk(P):
         for f in fs:
@@ -173,7 +173,8 @@ def main():
             if not rel.endswith(('.npy', '.parquet', '.sqlite', '.safetensors', '.tar', '.zip')) and \
                     rel not in ('fetch_study.py', 'scripts/build_index.py'):
                 assert not BANNED.search(open(full, errors='replace').read()), ('excluded project named in', rel)
-            assert lic in ALLOW, (rel, lic)
+            # the redistributed files must be on the allow-list; our own scripts and index are AGPL-3.0-or-later
+            assert lic in ALLOW or (s == 'form-library' and lic == 'AGPL-3.0-or-later'), (rel, lic)
             files.append(dict(path=rel, source=s, licence=lic, attribution=att, size=os.path.getsize(full), sha256=sha256(full)))
     files.sort(key=lambda x: x['path'])
 
