@@ -33,6 +33,22 @@ LIBS = {  # folder under raw/ship -> (source id, SPDX, upstream URL)
 MODEL = ('potion-base-8M', 'MIT', 'https://huggingface.co/minishlab/potion-base-8M')
 
 
+WIN_BAD = re.compile(r'[<>:"|?*\\\x00-\x1f]')
+WIN_RESERVED = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
+
+
+def win_safe(rel):
+    """The path with every part made valid on Windows: no <>:"|?*\\ or control characters, no trailing dot or space,
+    no reserved device name. form-library 1.0.0 shipped "Wheel-RC-1:8-17mm-hex" and could not be installed there."""
+    out = []
+    for part in rel.split('/'):
+        q = WIN_BAD.sub('-', part).rstrip(' .') or '-'
+        if q.split('.')[0].upper() in WIN_RESERVED:
+            q = '_' + q
+        out.append(q)
+    return '/'.join(out)
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -175,6 +191,8 @@ def main():
                 assert not BANNED.search(open(full, errors='replace').read()), ('excluded project named in', rel)
             # the redistributed files must be on the allow-list; our own scripts and index are AGPL-3.0-or-later
             assert lic in ALLOW or (s == 'form-library' and lic == 'AGPL-3.0-or-later'), (rel, lic)
+            # every name must be valid on Windows too: rename the file and its index row before packing
+            assert win_safe(rel) == rel, ('not a valid name on Windows', rel, '->', win_safe(rel))
             files.append(dict(path=rel, source=s, licence=lic, attribution=att, size=os.path.getsize(full), sha256=sha256(full)))
     files.sort(key=lambda x: x['path'])
 
