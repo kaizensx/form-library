@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -61,8 +62,13 @@ def say(s: str) -> None:
     print(s, flush=True)
 
 
+class DownloadFailed(OSError):
+    """A download that did not finish: the source is gone (404, 410), refused, or kept failing."""
+
+
 def download(url: str, dest: Path, tries: int = 4) -> Path:
-    """Resumable HTTP download to dest (a .part file until complete)."""
+    """Resumable HTTP download to dest (a .part file until complete). A source that is gone or refused (4xx other
+    than 408 and 429) is not retried. Raises DownloadFailed."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         return dest
@@ -89,10 +95,15 @@ def download(url: str, dest: Path, tries: int = 4) -> Path:
                             shown = pct
             part.replace(dest)
             return dest
+        except urllib.error.HTTPError as e:
+            if 400 <= e.code < 500 and e.code not in (408, 429):
+                raise DownloadFailed(f"could not download {url}: HTTP {e.code} {e.reason}") from None
+            say(f"{dest.name}: {e}; retrying ({attempt + 1}/{tries})")
+            time.sleep(3 * (attempt + 1))
         except OSError as e:
             say(f"{dest.name}: {e}; retrying ({attempt + 1}/{tries})")
             time.sleep(3 * (attempt + 1))
-    raise SystemExit(f"could not download {url}")
+    raise DownloadFailed(f"could not download {url}")
 
 
 WIN_BAD = re.compile(r'[<>:"|?*\\\x00-\x1f]')
@@ -149,7 +160,8 @@ def git_sparse(repo: str, dest: Path) -> None:
             github_zip(repo, dest, patterns)
             return
         subprocess.run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse",
-                        f"https://github.com/{repo}", str(dest)], check=True, timeout=300)
+                        f"https://github.com/{repo}", str(dest)], check=True, timeout=300,
+                       env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))     # a removed repository fails, never asks
         subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *patterns], cwd=dest, check=True, timeout=300)
         shutil.rmtree(dest / ".git", ignore_errors=True)
     except (subprocess.SubprocessError, OSError) as e:
@@ -157,7 +169,7 @@ def git_sparse(repo: str, dest: Path) -> None:
         say(f"skipped {repo}: {e}")
 
 
-PACK_TAG = "v1.0.2"
+PACK_TAG = "v1.0.3"
 PACK_PARTS = ("code.tar.gz", "step.tar.gz", "automate.tar")
 PACK_URL = "https://github.com/kaizensx/form-library/releases/download/{tag}/{name}"
 
@@ -304,23 +316,32 @@ def main(argv=None) -> int:
         py = py or venv_python(L)
         subprocess.run([str(py), "-I", "-c", HF_STEP, repo, str(out), *pat], check=True)
 
-    if "copyleft_libs" in want:
+    def get_copyleft_libs():
         for repo in COPYLEFT_LIBS:
             d = R / "copyleft" / repo.replace("/", "_")
             if not d.exists():
-                subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://github.com/{repo}", str(d)], check=True)
+                try:
+                    subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://github.com/{repo}", str(d)],
+                                   check=True, timeout=600, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+                except (subprocess.SubprocessError, OSError):
+                    shutil.rmtree(d, ignore_errors=True)        # never leave half a clone that looks fetched
+                    raise
                 shutil.rmtree(d / ".git", ignore_errors=True)
-    if "github_repos" in want:
+
+    def get_github_repos():
         picks = json.loads((L / "research" / "gh_pick.json").read_text(encoding="utf-8"))
         for cls, repo, *_ in picks:
             if cls in ("copyleft", "study_only") and not BANNED.search(repo):
                 git_sparse(repo, R / "gh" / cls / repo.replace("/", "__", 1))
-    if "cad_recode" in want:
+
+    def get_cad_recode():
         hf_git("filapro/cad-recode-v1.5", R / "study_only" / "cad_recode", "/README.md", "/LICENSE*", "/val/",
                *[f"/train/batch_{i:02d}/" for i in range(20)])
-    if "gencad_code" in want:
+
+    def get_gencad_code():
         hf("CADCODER/GenCAD-Code", R / "study_only" / "gencad_code", "README.md", "data/*")
-    if "text2cadquery" in want:
+
+    def get_text2cadquery():
         out = R / "study_only" / "text2cadquery"
         if not (out / "CQ").exists():
             z = download(SETS["text2cadquery"]["get"], out / "CadQuery.zip")
@@ -334,11 +355,14 @@ def main(argv=None) -> int:
                     t.parent.mkdir(parents=True, exist_ok=True)
                     t.write_bytes(zf.read(m))
             z.unlink()
-    if "deepcad" in want:
+
+    def get_deepcad():
         t = download(SETS["deepcad"]["url"], R / "study_only" / "deepcad" / "data.tar")
         with tarfile.open(t) as tf:                     # check it opens; the indexer reads it in place
             tf.getmember("data/cad_json.tar.gz")
-    if "f360_joint" in want:
+
+    def get_f360_joint():
+        nonlocal py
         out = R / "study_only" / "f360_joint"
         if not (out / "joint_sets.jsonl").exists():
             arc = download("https://fusion-360-gallery-dataset.s3.us-west-2.amazonaws.com/assembly/j1.0.0/j1.0.0.7z",
@@ -348,7 +372,20 @@ def main(argv=None) -> int:
             shutil.rmtree(out / "j1.0.0", ignore_errors=True)
             if not a.keep_archives:
                 arc.unlink()
-    (L / "study.json").write_text(json.dumps({"sets": want, "fetched": time.strftime("%Y-%m-%dT%H:%M:%S")}, indent=1),
+
+    # One source that is gone, refused or down never stops the others: it is skipped, named, and the rest is indexed.
+    steps = {"copyleft_libs": get_copyleft_libs, "github_repos": get_github_repos, "cad_recode": get_cad_recode,
+             "gencad_code": get_gencad_code, "text2cadquery": get_text2cadquery, "deepcad": get_deepcad,
+             "f360_joint": get_f360_joint}
+    got, skipped = [], []
+    for s in want:
+        try:
+            steps[s]()
+            got.append(s)
+        except (Exception, SystemExit) as e:          # noqa: BLE001 - a publisher's failure must not block the rest
+            skipped.append({"set": s, "reason": str(e) or type(e).__name__})
+            say(f"skipped {SETS[s]['name']}: {e}")
+    (L / "study.json").write_text(json.dumps({"sets": got, "skipped": skipped, "fetched": time.strftime("%Y-%m-%dT%H:%M:%S")}, indent=1),
                                   encoding="utf-8")
     if a.no_index:
         say("Downloaded. Index not rebuilt (--no-index).")
@@ -359,8 +396,14 @@ def main(argv=None) -> int:
     env = dict(os.environ, FORM_LIBRARY=str(L))
     subprocess.run([str(py), "-I", str(L / "scripts" / "build_index.py")], check=True, env=env)
     say(f"Done. The library in {L} now holds the study sets; rows not marked ship are for study only.")
+    if skipped:
+        say("Skipped (their publishers could not be reached; run again later to try them): "
+            + ", ".join(SETS[x["set"]]["name"] for x in skipped))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except DownloadFailed as e:
+        sys.exit(str(e))
