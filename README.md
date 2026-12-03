@@ -80,6 +80,13 @@ python3 -I query.py "planetary gearbox with bearing" --k 5 --ship-only
 These are not redistributed. `fetch_study.py` downloads them from their original publishers on your computer, under
 the publishers' terms, and rebuilds the index locally. It prints each licence and needs `--accept-licence`.
 
+**In Form Studio there is nothing to download by hand.** Open Settings › Modules, update **Study library** if it offers
+an update, then press Install (or Fetch) on **Study-only sets**. Form Studio downloads every set from its publisher and
+rebuilds the index. A source that is gone or down is skipped and named; the others are still fetched. If you extracted
+release archives by hand, you do not need them: delete them. If you extracted them into your library folder
+(`~/FORM-library`, on Windows `%USERPROFILE%\FORM-library`), delete that folder and install **Study library** again
+from Settings › Modules.
+
 | Set | Licence | Source |
 |---|---|---|
 | CAD-Recode v1.5 | CC-BY-NC-4.0 | [Hugging Face](https://huggingface.co/datasets/filapro/cad-recode-v1.5) |
