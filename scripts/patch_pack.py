@@ -81,7 +81,7 @@ def main():
                 if m.name in repl:
                     data = open(repl.pop(m.name), 'rb').read()
                     f['sha256'], f['size'] = hashlib.sha256(data).hexdigest(), len(data)
-                if m.name in INDEX:
+                if m.name in INDEX and ren:
                     data = (patch_sqlite if m.name.endswith('.sqlite') else patch_parquet)(data, ren)
                     f['sha256'], f['size'] = hashlib.sha256(data).hexdigest(), len(data)
                 m2 = copy.copy(m)
