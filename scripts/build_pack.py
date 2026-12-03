@@ -9,7 +9,7 @@ the curated ship items), checks every file's licence against the allow-list, wri
 file (path, source, licence, attribution, sha256), packs the tree into archives of at most 2 GB and writes SHA256SUMS.
 Nothing is executed from the library; files are read as bytes.
 """
-import argparse, collections, datetime, glob, hashlib, json, os, re, shutil, sqlite3, tarfile
+import argparse, collections, datetime, glob, hashlib, json, os, re, shutil, sqlite3, sys, tarfile
 
 ALLOW = {'MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'CC0-1.0', 'CC-BY-3.0', 'CC-BY-4.0'}
 BANNED = re.compile(r'earthtojake|texttocad|text-to-cad\.studio', re.I)
@@ -47,6 +47,37 @@ def win_safe(rel):
             q = '_' + q
         out.append(q)
     return '/'.join(out)
+
+
+def make_win_safe(root, index_files=('index.sqlite', 'index.parquet')):
+    """Rename every file whose path Windows refuses (win_safe) and point the index rows at the new names, in place.
+    Returns {old: new}. Names are never refused one by one: the builder fixes them, then packs."""
+    ren = {}
+    for d, _ds, fs in os.walk(root):
+        for f in fs:
+            rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+            if win_safe(rel) != rel:
+                ren[rel] = win_safe(rel)
+    for old, new in sorted(ren.items()):
+        dst = os.path.join(root, new)
+        assert not os.path.exists(dst), ('two names map to one on Windows', old, new)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        os.rename(os.path.join(root, old), dst)
+    if ren:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import patch_pack
+        for name in index_files:
+            p = os.path.join(root, name)
+            if not os.path.exists(p):
+                continue
+            data = open(p, 'rb').read()
+            hit = {o: n for o, n in ren.items() if o.encode() in data}  # only the rows the index holds
+            if hit:
+                data = (patch_pack.patch_sqlite if name.endswith('.sqlite') else patch_pack.patch_parquet)(data, hit)
+                open(p, 'wb').write(data)
+        for old, new in sorted(ren.items()):
+            print('renamed for Windows:', old, '->', new)
+    return ren
 
 
 def sha256(path):
@@ -177,6 +208,7 @@ def main():
             s, lic, url, att = src_of[top]
             return s, lic, att
         return 'form-library', 'AGPL-3.0-or-later', 'Form Studio library (https://github.com/kaizensx/form-library), AGPL-3.0-or-later; index metadata derived from the sources in NOTICE.md'
+    make_win_safe(P)  # names Windows refuses are renamed (and their index rows), never shipped
     files = []
     for root, _d, fs in os.walk(P):
         for f in fs:
@@ -191,7 +223,7 @@ def main():
                 assert not BANNED.search(open(full, errors='replace').read()), ('excluded project named in', rel)
             # the redistributed files must be on the allow-list; our own scripts and index are AGPL-3.0-or-later
             assert lic in ALLOW or (s == 'form-library' and lic == 'AGPL-3.0-or-later'), (rel, lic)
-            # every name must be valid on Windows too: rename the file and its index row before packing
+            # make_win_safe renamed every name Windows refuses; this only proves it
             assert win_safe(rel) == rel, ('not a valid name on Windows', rel, '->', win_safe(rel))
             files.append(dict(path=rel, source=s, licence=lic, attribution=att, size=os.path.getsize(full), sha256=sha256(full)))
     files.sort(key=lambda x: x['path'])

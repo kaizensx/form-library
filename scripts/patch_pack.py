@@ -49,7 +49,10 @@ def main():
     ap.add_argument('--src', required=True, help='folder with the published manifest.json and archives')
     ap.add_argument('--version', required=True)
     ap.add_argument('--dist', required=True)
+    ap.add_argument('--replace', action='append', default=[], metavar='PATH=FILE',
+                    help='ship FILE in place of the pack file PATH (e.g. fetch_study.py=fetch_study.py)')
     a = ap.parse_args()
+    repl = dict(r.split('=', 1) for r in a.replace)
     src = json.load(open(os.path.join(a.src, 'manifest.json')))
     os.makedirs(a.dist, exist_ok=True)
 
@@ -75,6 +78,9 @@ def main():
                 f = by_path[m.name]
                 data = tin.extractfile(m).read()
                 assert hashlib.sha256(data).hexdigest() == f['sha256'], ('sha256', m.name)
+                if m.name in repl:
+                    data = open(repl.pop(m.name), 'rb').read()
+                    f['sha256'], f['size'] = hashlib.sha256(data).hexdigest(), len(data)
                 if m.name in INDEX:
                     data = (patch_sqlite if m.name.endswith('.sqlite') else patch_parquet)(data, ren)
                     f['sha256'], f['size'] = hashlib.sha256(data).hexdigest(), len(data)
@@ -89,6 +95,7 @@ def main():
         assert size <= MAX_ASSET, (name, size)
         archives.append(dict(arc, name=name, size=size, sha256=sha256(out)))
         print(name, size, flush=True)
+    assert not repl, ('not in the pack', list(repl))
     man['archives'] = archives
     man['files'].sort(key=lambda x: x['path'])
     bad = [f['path'] for f in man['files'] if win_safe(f['path']) != f['path']]

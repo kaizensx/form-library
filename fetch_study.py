@@ -95,22 +95,69 @@ def download(url: str, dest: Path, tries: int = 4) -> Path:
     raise SystemExit(f"could not download {url}")
 
 
+WIN_BAD = re.compile(r'[<>:"|?*\\\x00-\x1f]')
+WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def win_safe(rel: str) -> str:
+    """The path with every part valid on Windows (the same rule as scripts/build_pack.py): <>:"|?* and control
+    characters become "-", no trailing dot or space, a reserved device name gets a leading "_"."""
+    out = []
+    for part in rel.replace("\\", "/").split("/"):
+        q = WIN_BAD.sub("-", part).rstrip(" .") or "-"
+        if q.split(".")[0].upper() in WIN_RESERVED:
+            q = "_" + q
+        out.append(q)
+    return "/".join(out)
+
+
+def safe_name(rel: str) -> str:
+    return win_safe(rel) if os.name == "nt" else rel
+
+
+def github_zip(repo: str, dest: Path, patterns: tuple) -> None:
+    """Windows: the repository as one zip download, unpacked with names Windows accepts (a git checkout stops at the
+    first name it cannot create). Keeps only the files the patterns name, like the sparse checkout does."""
+    import fnmatch, zipfile
+    f = download(f"https://codeload.github.com/{repo}/zip/HEAD", dest.parent / ".download" / (dest.name + ".zip"))
+    root = dest.resolve()
+    with zipfile.ZipFile(f) as z:
+        for m in z.infolist():
+            if m.is_dir():
+                continue
+            rel = m.filename.split("/", 1)[1] if "/" in m.filename else m.filename   # drop "<repo>-<sha>/"
+            top = "/" + rel
+            if not any(fnmatch.fnmatch(rel.rsplit("/", 1)[-1], p) if not p.startswith("/") else fnmatch.fnmatch(top, p)
+                       for p in patterns):
+                continue
+            t = (root / win_safe(rel)).resolve()
+            if root not in t.parents:
+                continue                                  # no absolute paths, no ".."
+            t.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(m) as src, open(t, "wb") as out:
+                shutil.copyfileobj(src, out)
+    f.unlink(missing_ok=True)
+
+
 def git_sparse(repo: str, dest: Path) -> None:
     if dest.exists():
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
+    patterns = ("*.py", "*.scad", "*.FCMacro", "/LICENSE*", "/LICENCE*", "/COPYING*", "/README*")
     try:
+        if os.name == "nt":
+            github_zip(repo, dest, patterns)
+            return
         subprocess.run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse",
                         f"https://github.com/{repo}", str(dest)], check=True, timeout=300)
-        subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "*.py", "*.scad", "*.FCMacro", "/LICENSE*",
-                        "/LICENCE*", "/COPYING*", "/README*"], cwd=dest, check=True, timeout=300)
+        subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *patterns], cwd=dest, check=True, timeout=300)
         shutil.rmtree(dest / ".git", ignore_errors=True)
     except (subprocess.SubprocessError, OSError) as e:
         shutil.rmtree(dest, ignore_errors=True)
         say(f"skipped {repo}: {e}")
 
 
-PACK_TAG = "v1.0.0"
+PACK_TAG = "v1.0.2"
 PACK_PARTS = ("code.tar.gz", "step.tar.gz", "automate.tar")
 PACK_URL = "https://github.com/kaizensx/form-library/releases/download/{tag}/{name}"
 
@@ -144,6 +191,8 @@ def ensure_pack(L: Path) -> None:
         with tarfile.open(f) as tf:
             root = L.resolve()
             for m in tf.getmembers():                     # no absolute paths, no "..", no links out of the library
+                m.name = safe_name(m.name)                # names Windows refuses are renamed, never a failure
+                m.pax_headers = {k: v for k, v in m.pax_headers.items() if k not in ("path", "linkpath")}
                 t = (root / m.name).resolve()
                 if not (m.isfile() or m.isdir()) or (t != root and root not in t.parents):
                     raise SystemExit(f"{name}: unsafe member {m.name!r}; nothing more unpacked")
@@ -164,7 +213,7 @@ def hf_git(repo: str, dest: Path, *paths: str) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
     try:
-        subprocess.run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse",
+        subprocess.run(["git", "-c", "core.longpaths=true", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse",
                         f"https://huggingface.co/datasets/{repo}", str(dest)], check=True, timeout=1800, env=env)
         subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *paths], cwd=dest, check=True,
                        timeout=1800, env=env)

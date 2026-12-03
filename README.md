@@ -8,7 +8,7 @@ The library is read as data. Nothing in it is executed: code files are indexed a
 
 ## What is in the release
 
-Release [v1.0.1](https://github.com/kaizensx/form-library/releases/tag/v1.0.1) carries the redistributable pack:
+Release [v1.0.2](https://github.com/kaizensx/form-library/releases/tag/v1.0.2) carries the redistributable pack:
 164,487 indexed rows and 517 curated, annotated models, all from sources whose licence explicitly permits
 redistribution.
 
@@ -46,10 +46,10 @@ own licence file ships next to its files.
 
 | Asset | Contents |
 |---|---|
-| `form-library-1.0.1-core.tar.gz` | index (SQLite + FTS5, Parquet), embeddings, signatures, model, curated set, scripts |
-| `form-library-1.0.1-code.tar.gz` | the indexed code files and their licences |
-| `form-library-1.0.1-step.tar.gz` | FreeCAD-library STEP parts |
-| `form-library-1.0.1-automate.tar` | AutoMate assemblies (zip, read in place) and its table |
+| `form-library-1.0.2-core.tar.gz` | index (SQLite + FTS5, Parquet), embeddings, signatures, model, curated set, scripts |
+| `form-library-1.0.2-code.tar.gz` | the indexed code files and their licences |
+| `form-library-1.0.2-step.tar.gz` | FreeCAD-library STEP parts |
+| `form-library-1.0.2-automate.tar` | AutoMate assemblies (zip, read in place) and its table |
 | `manifest.json` | version, archives, per-file licence and SHA-256, row counts |
 | `SHA256SUMS` | SHA-256 of every archive and of manifest.json |
 
@@ -63,10 +63,10 @@ By hand:
 
 ```sh
 mkdir -p ~/FORM-library && cd ~/FORM-library
-gh release download v1.0.1 -R kaizensx/form-library
+gh release download v1.0.2 -R kaizensx/form-library
 shasum -a 256 -c SHA256SUMS
-for f in form-library-1.0.1-*.tar*; do tar -xf "$f"; done
-rm form-library-1.0.1-*.tar*
+for f in form-library-1.0.2-*.tar*; do tar -xf "$f"; done
+rm form-library-1.0.2-*.tar*
 ```
 
 Query it (needs `numpy` and `model2vec`):
